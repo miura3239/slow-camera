@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>iPad リプレイカメラ</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #1c1c1e;
+      color: #ffffff;
+      margin: 0;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    h1 {
+      font-size: 1.2rem;
+      margin-bottom: 16px;
+    }
+    .video-container {
+      width: 100%;
+      max-width: 640px;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    }
+    video {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .controls {
+      width: 100%;
+      max-width: 640px;
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .btn-group {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    button, a.btn {
+      background-color: #0a84ff;
+      color: #fff;
+      border: none;
+      padding: 12px 20px;
+      border-radius: 8px;
+      font-size: 1rem;
+      font-weight: bold;
+      cursor: pointer;
+      text-decoration: none;
+      text-align: center;
+    }
+    button:disabled, a.btn.disabled {
+      background-color: #3a3a3c;
+      color: #8e8e93;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+    .speed-btn {
+      background-color: #30d158;
+    }
+    .status {
+      text-align: center;
+      font-size: 0.9rem;
+      color: #ffd60a;
+      min-height: 1.2em;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>📱 スロー再生対応 リプレイカメラ</h1>
+
+  <div class="video-container">
+    <video id="preview" autoplay playsinline muted></video>
+  </div>
+
+  <div class="controls">
+    <div class="status" id="statusText">カメラの起動を許可してください</div>
+
+    <div class="btn-group">
+      <button id="startRecBtn">録画開始</button>
+      <button id="stopRecBtn" disabled>録画停止 & リプレイ作成</button>
+      <a id="downloadBtn" class="btn disabled" download="replay.mp4">動画を保存</a>
+    </div>
+
+    <div class="btn-group" id="speedControls" style="display: none;">
+      <button class="speed-btn" onclick="setSpeed(1.0)">1.0x（標準）</button>
+      <button class="speed-btn" onclick="setSpeed(0.5)">0.5x（スロー）</button>
+      <button class="speed-btn" onclick="setSpeed(0.25)">0.25x（超スロー）</button>
+    </div>
+  </div>
+
+  <script>
+    const preview = document.getElementById('preview');
+    const startRecBtn = document.getElementById('startRecBtn');
+    const stopRecBtn = document.getElementById('stopRecBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const speedControls = document.getElementById('speedControls');
+    const statusText = document.getElementById('statusText');
+
+    let mediaRecorder;
+    let recordedChunks = [];
+    let stream;
+
+    // 1. カメラの起動
+    async function initCamera() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" }, // 背面カメラ（インカメなら "user"）
+          audio: false
+        });
+        preview.srcObject = stream;
+        statusText.innerText = "準備完了：「録画開始」を押してください";
+      } catch (err) {
+        console.error("カメラのアクセスに失敗しました:", err);
+        statusText.innerText = "エラー: カメラへのアクセスが拒否されたか利用できません";
+      }
+    }
+
+    // 2. 録画開始
+    startRecBtn.addEventListener('click', () => {
+      recordedChunks = [];
+      
+      // iPad (Safari) で動作しやすいコーデックを指定
+      const options = { mimeType: 'video/mp4' };
+      try {
+        mediaRecorder = new MediaRecorder(stream, options);
+      } catch (e) {
+        // mp4非対応時のフォールバック
+        mediaRecorder = new MediaRecorder(stream);
+      }
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) {
+          recordedChunks.push(e.data);
+        }
+      };
+
+      mediaRecorder.onstop = createReplay;
+
+      mediaRecorder.start();
+      statusText.innerText = "🔴 録画中...";
+      startRecBtn.disabled = true;
+      stopRecBtn.disabled = false;
+      downloadBtn.classList.add('disabled');
+      speedControls.style.display = 'none';
+      
+      // プレビューをリアルタイム映像に戻す
+      preview.srcObject = stream;
+      preview.muted = true;
+      preview.play();
+    });
+
+    // 3. 録画停止
+    stopRecBtn.addEventListener('click', () => {
+      mediaRecorder.stop();
+      statusText.innerText = "処理中...";
+      startRecBtn.disabled = false;
+      stopRecBtn.disabled = true;
+    });
+
+    // 4. リプレイの生成・再生設定
+    function createReplay() {
+      const blob = new Blob(recordedChunks, { type: 'video/mp4' });
+      const videoURL = URL.createObjectURL(blob);
+
+      // リアルタイム映像から、録画した動画の再生に切り替え
+      preview.srcObject = null;
+      preview.src = videoURL;
+      preview.loop = true; // 繰り返し再生
+      preview.play();
+
+      // ダウンロードリンクの設定
+      downloadBtn.href = videoURL;
+      downloadBtn.classList.remove('disabled');
+
+      // スロー再生ボタンを表示
+      speedControls.style.display = 'flex';
+      statusText.innerText = "▶️ リプレイ再生中（ループ再生）";
+    }
+
+    // 5. 再生速度の切り替え（スロー再生）
+    function setSpeed(rate) {
+      preview.playbackRate = rate;
+      statusText.innerText = `再生速度: ${rate}倍速`;
+    }
+
+    // 初期化実行
+    initCamera();
+  </script>
+</body>
+</html>
